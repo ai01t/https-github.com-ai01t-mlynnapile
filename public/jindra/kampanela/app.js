@@ -38,10 +38,21 @@ let DATA = loadData();
  */
 function loadData() { return deepClone(DEFAULT_DATA); }
 
+/**
+ * Ukládá jen editor (/admin). Běžná stránka návštěvníka ani náhled stylů
+ * nikam nezapisují — ani do data.js, ani do prohlížeče.
+ */
+function canSave() { return !!(window.Editor && Editor.isAdmin && Editor.isAdmin()); }
+
 function loadLocalIfNoServer() {
+  // Návštěvník bez uložené kopie se serveru na nic neptá — na hostingu žádný není
+  // a dotaz by jen skončil chybou 404 v konzoli.
+  let hasCopy = false;
+  try { hasCopy = !!localStorage.getItem(STORAGE_KEY); } catch (e) { /* úložiště je vypnuté */ }
+  if (!canSave() && !hasCopy) return;
   fetch("/api/state").then((r) => {
     if (!r.ok) throw new Error("bez serveru");
-    localStorage.removeItem(STORAGE_KEY);          // soubor je novější, kopii nepotřebujeme
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* úložiště je vypnuté */ }   // soubor je novější, kopii nepotřebujeme
     return r.json().then((j) => {
       if (fileStamp === null) fileStamp = j.stamp;    // razítko z uložení má přednost
     });
@@ -53,15 +64,27 @@ function loadLocalIfNoServer() {
     } catch (e) { console.warn("Kopii v prohlížeči se nepodařilo načíst:", e); }
   });
 }
-let saveState = "saved";          // saved | saving | local | error
+let saveState = "saved";          // saved | saving | local | conflict | error
+let settledState = "saved";       // poslední stav mimo „ukládám“
 let onSaveState = null;           // editor si sem pověsí posluchače
 let serverTimer = null;
+let savedBody = JSON.stringify(DATA);   // obsah, o kterém víme, že je v data.js
+let rejectedBody = null;                // obsah, který server odmítl kvůli konfliktu (už ho má odložený)
 
-function setSaveState(v) { saveState = v; if (onSaveState) onSaveState(v); }
+function setSaveState(v) {
+  saveState = v;
+  if (v !== "saving") settledState = v;
+  if (onSaveState) onSaveState(v);
+}
 
 function saveData() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(DATA)); }
-  catch (e) { console.warn("Uložení do prohlížeče selhalo (možná moc velké fotky):", e); }
+  if (!canSave()) return;          // návštěvník si jen přepíná pohled, nic se neukládá
+  try {
+    // kopie v prohlížeči má smysl jen pro obsah, který v data.js (ještě) není
+    const body = JSON.stringify(DATA);
+    if (body === savedBody) localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, body);
+  } catch (e) { console.warn("Uložení do prohlížeče selhalo (možná moc velké fotky):", e); }
   setSaveState("saving");
   clearTimeout(serverTimer);
   serverTimer = setTimeout(saveToServer, 350);   // zapiš do data.js po chvíli klidu
@@ -81,6 +104,11 @@ let pending = false;               // během zápisu přišla další změna
 /** Zápisy řadíme za sebe — dva najednou by si navzájem hlásily konflikt. */
 function saveToServer() {
   if (saving) { pending = true; return; }
+  const body = JSON.stringify(DATA);
+  // Beze změny se soubor nepřepisuje — jinak by každé přepnutí záložky v editoru
+  // vyrobilo novou zálohu a ty skutečné by z dvaceti uchovávaných vytlačilo.
+  if (body === savedBody) { if (saveState === "saving") setSaveState(settledState); return; }
+  if (body === rejectedBody) { setSaveState("conflict"); return; }   // tentýž obsah podruhé neposíláme
   saving = true;
   fetch("/api/save", {
     method: "POST",
@@ -88,9 +116,16 @@ function saveToServer() {
     body: JSON.stringify(Object.assign({ __stamp: fileStamp }, DATA))
   }).then((r) => r.json().then((j) => ({ status: r.status, j })))
     .then(({ status, j }) => {
-      if (status === 409) { fileStamp = j.stamp; setSaveState("conflict"); }
+      // Při konfliktu razítko souboru nepřebíráme: další zápis z této karty
+      // (i ten při zavření okna) by jinak přepsal změnu, kterou udělal někdo jiný.
+      if (status === 409) { rejectedBody = body; setSaveState("conflict"); }
       else if (status !== 200) { setSaveState("error"); }
-      else { fileStamp = j.stamp; setSaveState("saved"); }
+      else {
+        fileStamp = j.stamp; savedBody = body;
+        // je to v souboru — kopii v prohlížeči uklidíme, pokud mezitím nepřibyla další změna
+        try { if (JSON.stringify(DATA) === body) localStorage.removeItem(STORAGE_KEY); } catch (e) { /* úložiště je vypnuté */ }
+        setSaveState("saved");
+      }
     })
     .catch(() => setSaveState("local"))
     .then(() => {
@@ -530,7 +565,9 @@ function applyTheme() {
   document.body.classList.toggle("theme-dark", mode === "dark");
   document.body.dataset.mode = mode;
   ensureFonts([t.fontDisplay, t.fontBody]);
-  document.title = `${DATA.meta.brand} — ${DATA.meta.tagline}`;
+  // prázdný podtitul nesmí v titulku nechat osamocenou pomlčku
+  document.title = [DATA.meta.brand, DATA.meta.tagline]
+    .map((x) => String(x ?? "").trim()).filter(Boolean).join(" — ");
 }
 
 const FONT_CHOICES = [
@@ -885,7 +922,7 @@ function wireUp() {
   $$("[data-feat]").forEach((b) => b.addEventListener("click", (e) => {
     e.preventDefault();
     DATA.feature.active = Number(b.dataset.feat);
-    saveData();
+    saveData();          // zapíše se jen v editoru; návštěvník si jen přepne pohled
     render();
     const box = $("#vybirame");
     if (box) box.classList.add("feat-swap");
@@ -936,17 +973,22 @@ function wireUp() {
   // lightbox v galerii
   $$("[data-lightbox]").forEach((el) => el.addEventListener("click", (ev) => {
     if (document.body.classList.contains("editing")) return;
+    const lb = $("#lightbox"), big = $("#lightboxImg");
+    if (!lb || !big) return;                 // stránka bez náhledového okna (styly.html)
     ev.preventDefault();
-    const lb = $("#lightbox");
-    $("#lightboxImg").src = el.dataset.lightbox;
+    big.src = el.dataset.lightbox;
     lb.classList.add("open");
   }));
 }
 
 window.addEventListener("beforeunload", () => {
-  // poslední změny odešleme i při zavření okna
+  // Pojistka editoru: změnu, kterou server ještě nepotvrdil, odešleme i při zavření okna.
+  // Jindy se neposílá nic — prohlížení webu ani náhled stylů do data.js nezapisují.
   clearTimeout(serverTimer);
+  if (!canSave() || fileStamp === null) return;      // nejsme v editoru, nebo server neběží
   try {
+    const body = JSON.stringify(DATA);
+    if (body === savedBody || body === rejectedBody) return;   // v souboru už je, nebo ho server má odložený
     const payload = JSON.stringify(Object.assign({ __stamp: fileStamp }, DATA));
     navigator.sendBeacon("/api/save", new Blob([payload], { type: "application/json" }));
   } catch (e) { /* nevadí */ }
@@ -959,6 +1001,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   loadLocalIfNoServer();
   const lb = $("#lightbox");
+  if (!lb) return;                                    // styly.html náhledové okno nemá
   lb.addEventListener("click", () => lb.classList.remove("open"));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") lb.classList.remove("open"); });
 });

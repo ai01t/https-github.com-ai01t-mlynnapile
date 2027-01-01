@@ -160,7 +160,8 @@ function applyPreset(id, data) {
   data.theme.mode = p.dark ? "dark" : "light";
   // zaoblení fotek podle stylu (u všech obrázků na webu)
   const r = data.theme.imgRadius;
-  const imgs = [data.hero.image, data.feature.image, data.about.image, data.footer.bg.image]
+  const imgs = [data.hero.image, data.about.image, data.footer.bg.image]
+    .concat((data.feature.items || []).map((i) => i.image))      // Vybíráme má fotku u každé položky
     .concat(data.categories.items.map((i) => i.image))
     .concat(data.gallery.items.map((i) => i.image));
   imgs.forEach((im) => { if (im) im.radius = r; });

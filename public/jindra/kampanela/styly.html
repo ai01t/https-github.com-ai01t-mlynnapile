@@ -9,8 +9,9 @@ const id=new URLSearchParams(location.search).get('s')||'klasik';
 localStorage.removeItem('kampanela.site.v1');
 applyPreset(id, DATA);
 const fh=new URLSearchParams(location.search).get('fh'); if(fh) DATA.footer.bg.height=+fh;
-const mode=new URLSearchParams(location.search).get('mode');
-if(mode) localStorage.setItem('kampanela.mode',mode); else localStorage.removeItem('kampanela.mode');
+// Režim z adresy platí jen pro tento náhled — uloženou volbu návštěvníka (světlý/tmavý) neměníme.
+let mode=new URLSearchParams(location.search).get('mode');
+if(mode==='dark'||mode==='light'){ effectiveMode=()=>mode; setMode=(m)=>{ if(m==='dark'||m==='light') mode=m; render(); }; }
 if(id==='studio'){ DATA.hero.media='image'; }   // bez videa použije poster/fotku
 if(new URLSearchParams(location.search).get('flat')){
   const st=document.createElement('style');

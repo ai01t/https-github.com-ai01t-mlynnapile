@@ -1,6 +1,6 @@
 /* ---------------------------------------------------------------
    Keramika Kampanela — obsah a nastavení webu
-   Naposledy uloženo z editoru: 09.11.2026 14:39
+   Naposledy uloženo z editoru: 09.11.2026 19:03
 ----------------------------------------------------------------*/
 
 const DEFAULT_DATA = {

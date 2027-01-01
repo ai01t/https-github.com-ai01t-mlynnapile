@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400;1,500&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
-<script src="data.js?v=51"></script>
+<script src="data.js?v=52"></script>
 <style>
 /* Dárkový poukaz Keramika Kampanela – skládaná karta A4 (titulka, vnitřek, zadní strana).
    Stavba, 3D engine i tisk převzaté z poukazu Mlýna na Pile; obsah, paleta a písma Kampanela.
@@ -92,6 +92,10 @@ body.is-admin .admin{display:block;}
 .cta.ghost{background:none;color:var(--gold-ink);}
 .cta.ghost:hover{background:rgba(69,138,193,.1);}
 .fine{margin-top:10px;font-size:.66rem;line-height:1.6;color:var(--muted);}
+/* odkaz na hotový poukaz (?d=…): obdarovaný vidí jen poukaz, ne objednávkový formulář */
+body.is-view .form,body.is-view .formats{display:none;}
+body.is-view .wrap{grid-template-columns:1fr;max-width:1100px;}
+body.is-view .preview{position:static;}
 
 /* ── náhled: 3D karta ── */
 .preview{position:sticky;top:20px;align-self:start;}
@@ -292,7 +296,7 @@ body.is-admin .vc .sample{display:none;}
   <aside class="preview">
     <div class="preview-t">
       <span>Náhled poukazu</span>
-      <div class="formats" id="formats" role="tablist">
+      <div class="formats" id="formats">
         <button type="button" data-f="online" class="on">Online</button>
         <button type="button" data-f="print">Tisk / PDF</button>
       </div>
@@ -349,7 +353,7 @@ body.is-admin .vc .sample{display:none;}
     <div class="back-foot">
       <div class="how" data-p="how"></div>
       <div class="qr">
-        <svg id="qr" aria-label="QR kód kampanela.cz"></svg>
+        <svg id="qr" role="img" aria-label="QR kód kampanela.cz"></svg>
         <svg class="cap" viewBox="0 0 100 13" aria-hidden="true"><text x="0" y="10" textLength="100" lengthAdjust="spacing">KAMPANELA.CZ</text></svg>
       </div>
     </div>
@@ -430,7 +434,7 @@ const P={
   bLabel:'Dárkový poukaz', bNo:'č.', bTitle:'Kampanela Keramika',
   pro:'Věnováno', od:'Od', valid:'Platí do',
   validDef:`31. 12. ${new Date().getFullYear()+2}`,
-  qr:'https://kampanela.cz',
+  qr:'http://kampanela.cz',   // bez „s“: web zatím přes https neodpovídá; s http se načte hned a po zapnutí https se přesměruje
   sample:'VZOR',
   how:'<b>Jak poukaz uplatnit</b>Napište nebo zavolejte — domluvíme se na tvarech, barvách i termínu.<br><span class="c">keramika.kampanela@seznam.cz</span> · <span class="c">+ 420 777 660 442</span><br>Na hrnčířských trzích a jarmarcích',
   pLabel:'Kolekce',
@@ -474,9 +478,24 @@ const params=new URLSearchParams(location.search);
 const isAdmin=params.has('admin');
 document.body.classList.toggle('is-admin',isAdmin);
 
+/* odkaz na hotový poukaz (?d=…) */
+function readShared(){
+  const d=params.get('d');if(!d)return null;
+  try{
+    const o=JSON.parse(decodeURIComponent(escape(atob(d.replace(/-/g,'+').replace(/_/g,'/')))));
+    return o&&typeof o==='object'?o:null;
+  }catch(e){return null;}
+}
+const shared=readShared();
+/* Vydaný poukaz = otevřený v adminu, nebo odkaz vystavený adminem (s:0, u starších odkazů podle čísla).
+   Jen ten je bez značky VZOR a s číslem — stejně jako u poukazu Mlýna na Pile. */
+const issued=isAdmin||!!(shared&&(shared.s===0||(shared.s==null&&shared.no)));
+const viewOnly=!!shared&&!isAdmin;
+document.body.classList.toggle('is-view',viewOnly);
+
 const state={
   variant:VARIANTS.includes(params.get('v'))?params.get('v'):'narozeniny',
-  amount:0, format:params.get('f')==='print'?'print':'online', delivery:'email'
+  amount:0, format:!viewOnly&&params.get('f')==='print'?'print':'online', delivery:'email'
 };
 state.amount=BASE[state.variant];
 
@@ -489,6 +508,7 @@ function current(){
 /* ===================== QR ===================== */
 function drawQRFor(url){
   const svg=$('qr');svg.innerHTML='';
+  if(typeof qrcode!=='function')return;   // knihovna se nenačetla (výpadek CDN) — poukaz i objednávka fungují dál
   const qr=qrcode(0,'M');qr.addData(url);qr.make();
   const n=qr.getModuleCount();
   svg.setAttribute('viewBox',`0 0 ${n} ${n}`);svg.setAttribute('shape-rendering','crispEdges');
@@ -498,14 +518,18 @@ function drawQRFor(url){
 }
 /* čeština: jednopísmenná slova na konci řádku → nezlomitelná mezera */
 function nbsp(root){
+  const re=/(^|[\s(])([ksvzouaiKSVZOUAI]) /g;
   const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
-  for(let n;(n=w.nextNode());)n.nodeValue=n.nodeValue.replace(/(^|[\s(])([ksvzouaiKSVZOUAI]) /g,'$1$2 ');
+  // dvakrát: u dvou takových slov za sebou („a v lese“) první průchod spolkne mezeru, podle které se pozná to druhé
+  for(let n;(n=w.nextNode());)n.nodeValue=n.nodeValue.replace(re,'$1$2\u00a0').replace(re,'$1$2\u00a0');
 }
 
 /* ===================== texty a údaje na poukazu ===================== */
 let msgTouched=false,validTouched=false,titleTouched=false;
 function fitMsg(){
-  const m=$('f-vzkaz');let pt=15;m.style.fontSize=pt+'pt';
+  const m=$('f-vzkaz');
+  if(!m.offsetParent)return;   // panel teď není vykreslený (tisková předloha před tiskem) → platí naposledy spočtená velikost
+  let pt=15;m.style.fontSize=pt+'pt';
   while(m.scrollHeight>m.clientHeight+1&&pt>7){pt-=.25;m.style.fontSize=pt+'pt';}
 }
 function renderPanels(){
@@ -524,7 +548,7 @@ function renderFields(){
   $('f-vzkaz').textContent=$('fMsg').value.trim();nbsp($('f-vzkaz'));
   $('coverTitle').textContent=$('fTitle').value.trim()||T.v[state.variant].head;nbsp($('coverTitle'));
   $('titleCount').textContent=`${$('fTitle').value.length}/70`;
-  $('f-no').textContent=isAdmin?$('fCode').value.trim():'';
+  $('f-no').textContent=issued?$('fCode').value.trim():'';
   if(!validTouched)$('fValid').value=P.validDef;
   $('f-platnost').textContent=$('fValid').value.trim();
   $('msgCount').textContent=`${$('fMsg').value.length}/420`;
@@ -579,23 +603,23 @@ function renderTexts(){
 function shareUrl(){
   const d={v:state.variant,a:state.amount,t:$('fName').value.trim(),f:$('fFrom').value.trim(),
     m:$('fMsg').value.trim(),h:$('fTitle').value.trim()!==T.v[state.variant].head?$('fTitle').value.trim():'',
-    no:isAdmin?$('fCode').value.trim():'',val:$('fValid').value.trim()};
+    no:isAdmin?$('fCode').value.trim():'',val:$('fValid').value.trim(),s:isAdmin?0:1};
   const b=btoa(unescape(encodeURIComponent(JSON.stringify(d)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
   return `${location.origin}${location.pathname}?d=${b}`;
 }
 function loadShared(){
-  const d=params.get('d');if(!d)return false;
-  try{
-    const o=JSON.parse(decodeURIComponent(escape(atob(d.replace(/-/g,'+').replace(/_/g,'/')))));
-    if(VARIANTS.includes(o.v))state.variant=o.v;
-    if(o.a)state.amount=+o.a;
-    $('fName').value=o.t||'';$('fFrom').value=o.f||'';
-    if(o.m){$('fMsg').value=o.m;msgTouched=true;}
-    if(o.h){$('fTitle').value=o.h;titleTouched=true;}
-    if(o.no)$('fCode').value=o.no;
-    if(o.val){$('fValid').value=o.val;validTouched=true;}
-    return true;
-  }catch(e){return false}
+  const o=shared;if(!o)return false;
+  const str=(v,max)=>typeof v==='string'?v.slice(0,max):'';
+  if(VARIANTS.includes(o.v)){state.variant=o.v;state.amount=BASE[o.v];}
+  const a=parseInt(o.a,10);          // hodnota jen jako číslo v povoleném rozsahu
+  if(a>0)state.amount=Math.min(AMOUNT_LIMITS[1],Math.max(AMOUNT_LIMITS[0],a));
+  $('fName').value=str(o.t,40);$('fFrom').value=str(o.f,40);
+  if(typeof o.m==='string'){$('fMsg').value=str(o.m,420);msgTouched=true;}   // i prázdný vzkaz je vzkaz
+  if(o.h){$('fTitle').value=str(o.h,70);titleTouched=true;}
+  const no=str(o.no,40);
+  if(no||!isAdmin)$('fCode').value=no;   // obdarovaný vidí jen číslo z odkazu; při vystavování z objednávky bez čísla zůstává nově vygenerované
+  if(typeof o.val==='string'){$('fValid').value=str(o.val,40);validTouched=true;}
+  return true;
 }
 function renderVoucher(){
   renderFields();
@@ -667,7 +691,7 @@ $('btnCopy').addEventListener('click',async()=>{
 
 /* ===================== panely → 3D karta / tisk ===================== */
 const PANEL=[0,1,2,3].map((i)=>$('panel'+i));
-if(!isAdmin)PANEL.forEach((p)=>{const s=document.createElement('div');s.className='sample';p.appendChild(s);});
+if(!issued)PANEL.forEach((p)=>{const s=document.createElement('div');s.className='sample';p.appendChild(s);});
 function panelsToCard(){PANEL.forEach((p,i)=>$('face'+i).prepend(p));}
 function panelsToPrint(){PANEL.forEach((p,i)=>$('slot'+i).appendChild(p));}
 drawPetals();
